@@ -63,8 +63,9 @@ vis(lo, hi) AS MATERIALIZED (
 # A spilled part's body and size are read by its sha256 (a payloads.db primary-key seek) for that part only: a part
 # with no spilled body (nearly all of them) does no payloads work at all.
 _PL = "(SELECT {} FROM pl.payloads pl WHERE pl.sha256 = p.blob_sha256)"
+_PAYLOAD_TEXT = "CAST(hermes_payload(pl.data, pl.encoding, pl.size, pl.sha256) AS TEXT)"
 _PART_COLS = f"""p.ordinal, p.kind, p.format, p.audience, p.call_id, p.tool_name, p.effect, p.body, p.blob_sha256,
-       CASE WHEN p.blob_sha256 IS NOT NULL AND :full THEN {_PL.format("CAST(pl.data AS TEXT)")} END,
+       CASE WHEN p.blob_sha256 IS NOT NULL AND :full THEN {_PL.format(_PAYLOAD_TEXT)} END,
        CASE WHEN p.blob_sha256 IS NOT NULL THEN {_PL.format("pl.size")} END"""
 # A whole-card tool's result is never cut, so it is never counted (a request's extra whole names still are).
 _WHOLE = "(" + ", ".join("'" + name.replace("'", "''") + "'" for name in sorted(WHOLE_CARD_TOOL_NAMES)) + ")"
@@ -78,7 +79,7 @@ _CHARS = f"""CASE WHEN p.blob_sha256 IS NOT NULL AND NOT :full AND p.ordinal = 4
                  AND (p.tool_name IS NULL OR p.tool_name NOT IN {_WHOLE})
                  AND (m.role = 'tool' OR (m.role = 'system' AND EXISTS (
                      SELECT 1 FROM parts rp WHERE rp.message_id = m.id AND rp.ordinal = 9 AND rp.body = 'tool')))
-            THEN {_PL.format("length(CAST(pl.data AS TEXT))")} END"""
+            THEN {_PL.format(f'length({_PAYLOAD_TEXT})')} END"""
 # A state.db writer connection has no payloads.db attached: its reads leave spilled bodies at their inline preview.
 _PART_COLS_W = """p.ordinal, p.kind, p.format, p.audience, p.call_id, p.tool_name, p.effect, p.body, p.blob_sha256,
        NULL, NULL"""
@@ -161,7 +162,7 @@ def _part_body(row: str, ordinal: int) -> str:
 # A content part's text: its inline body, or, on a read connection (payloads.db attached), its spilled body whole.
 def _text(part: str) -> str:
     return (f"CASE WHEN {part}.blob_sha256 IS NULL THEN {part}.body ELSE "
-            f"(SELECT CAST(pl.data AS TEXT) FROM pl.payloads pl WHERE pl.sha256 = {part}.blob_sha256) END")
+            f"(SELECT {_PAYLOAD_TEXT} FROM pl.payloads pl WHERE pl.sha256 = {part}.blob_sha256) END")
 
 
 def _later_text_copy(payloads: bool) -> str:

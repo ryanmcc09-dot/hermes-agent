@@ -36,7 +36,7 @@ from ..ddl.state import (
 from ..admin import _integrity
 from ..authority._subagents import OWED_IN_RECORD, record_columns
 from . import _ledgers as lg
-from ._check_sides import Api, LegacySide, V2Side, connect_ro, with_seen
+from ._check_sides import Api, LegacySide, V2Side, connect_ro, payload_text, verify_payloads, with_seen
 from ._reverse import ATTRIBUTION_COLUMNS, attribution
 
 __all__ = ["CHECK_NAMES", "run_checks", "run_reverse_checks"]
@@ -144,6 +144,8 @@ def c0_v2(backup: Path, staged: Path) -> Result:
                 faults.append(f"{name}:schema:{drift}")
             elif name == "state.db":
                 faults += _prefix_bodies(conn)
+            elif name == "payloads.db":
+                verify_payloads(conn)
     return not faults, {"faults": len(faults)}, faults
 
 
@@ -738,9 +740,9 @@ def _v2_meta(s: _Sides, key: str) -> Optional[str]:
     return rows[0][0] if rows else None
 
 
-def _payload(s: _Sides, sha: str) -> Optional[str]:
-    rows = s.v2.table("SELECT data FROM payloads WHERE sha256 = ?", (sha,), file="payloads.db")
-    return bytes(rows[0][0]).decode("utf-8", "surrogatepass") if rows else None
+def _payload(s: _Sides, sha: str) -> str:
+    with s.v2.conn("payloads.db") as conn:
+        return payload_text(conn, sha)
 
 
 def _typed_finding(where: str, body: Optional[str], paths: tuple, cells: tuple, fill: Callable[[str], tuple]) -> list:

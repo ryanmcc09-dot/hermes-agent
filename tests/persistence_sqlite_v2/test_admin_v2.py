@@ -10,6 +10,7 @@ and a census proves the admin modules declare their statements.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -95,7 +96,7 @@ def _seed(db: Path, sid: str, *, key: str | None = None, profile: str | None = N
             conn.execute("INSERT INTO parts (message_id, ordinal, kind, format, body) VALUES (?, 0, 'text', "
                          "'plain', ?)", (message_id, f"{sid} body {seq}"))
             if blob is not None and seq == 2:
-                digest = f"{abs(hash(blob)) % (1 << 60):064x}"
+                digest = hashlib.sha256(blob).hexdigest()
                 conn.execute("INSERT OR IGNORE INTO pl.payloads (sha256, size, media_type, data, created_at) "
                              "VALUES (?, ?, 'text/plain', ?, ?)", (digest, len(blob), blob, now))
                 conn.execute("INSERT INTO parts (message_id, ordinal, kind, format, blob_sha256) "
@@ -796,6 +797,29 @@ def test_profile_less_topic_rows_are_relabelled(db: Path):
 
 
 # ------------------------------------------------------------------ profile repair: the move
+
+@pytest.mark.parametrize("policy", ["identity", "zstd"])
+def test_move_reencodes_for_target_and_rejects_damage(tmp_path, db, monkeypatch, policy):
+    zstd = pytest.importorskip("compression.zstd")
+    from persistence.sqlite_v2.conversation import _payloads
+
+    body = b"move" * 22500
+    _seed(db, "mv", blob=body, messages=2)
+    target = _store(tmp_path / "target")
+    monkeypatch.setattr(_payloads, "_compression_check", lambda home: home == target.parent and policy == "zstd")
+    payload = _repair(db).export_session_for_move("mv")
+    incoming, = payload["payloads"]
+    incoming.update(encoding="zstd", data=zstd.compress(body)[:-1])
+    with pytest.raises(PermanentStoreError):
+        _repair(target).import_moved_session(payload, profile_name="work")
+    assert not _repair(target).count_messages_all("mv")
+    incoming["data"] = zstd.compress(body)
+    assert _repair(target).import_moved_session(payload, profile_name="work") == "imported"
+    encoding, data = _raw(target.with_name("payloads.db"), "SELECT encoding, data FROM payloads")[0]
+    assert encoding == policy
+    assert (data if encoding == "identity" else zstd.decompress(data)) == body
+    assert incoming["encoding"] == "zstd"
+
 
 def test_a_session_moves_between_two_stores_with_its_bodies(tmp_path: Path, db: Path):
     _seed(db, "mv", key="agent:work:telegram:dm:7", profile="default", title="Shared", blob=b"z" * 90_000,

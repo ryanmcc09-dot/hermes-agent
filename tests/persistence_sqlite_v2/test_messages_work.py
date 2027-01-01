@@ -24,6 +24,7 @@ from persistence.conversation.messages import (
     ConversationPeer, ConversationRequest, HeldMessage, NewMessage, TranscriptRead, TranscriptView,
 )
 from persistence.sqlite_v2._backend import SQLiteV2Backend
+from persistence.sqlite_v2._payload_codec import register_payload_codec
 from persistence.sqlite_v2.conversation import _messages_reads as reads
 from persistence.sqlite_v2.conversation import _payloads
 from persistence.sqlite_v2.conversation._messages_rows import load_ids, load_page
@@ -83,6 +84,7 @@ def reader(store: Any) -> sqlite3.Connection:
     """A plain read connection on the store's files, attached as the holder's readers attach them."""
     paths = store.holder().paths
     conn = sqlite3.connect(f"file:{quote(str(paths['state']))}?mode=ro", uri=True, isolation_level=None)
+    register_payload_codec(conn)
     for key, schema in (("projections", "pj"), ("payloads", "pl")):
         conn.execute(f"ATTACH DATABASE ? AS {schema}", (f"file:{quote(str(paths[key]))}?mode=ro",))
     return conn

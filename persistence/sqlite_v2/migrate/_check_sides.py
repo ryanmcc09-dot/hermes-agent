@@ -15,9 +15,13 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, Iterator
 
-from ..conversation._messages_rows import reaction_epoch
+from persistence.core.errors import PermanentStoreError
 
-__all__ = ["Api", "LegacySide", "V2Side", "connect_ro", "with_seen"]
+from .._payload_codec import decode_payload
+from ..conversation._messages_rows import reaction_epoch
+from .errors import MigrationRefused
+
+__all__ = ["Api", "LegacySide", "V2Side", "connect_ro", "payload_text", "verify_payloads", "with_seen"]
 
 
 def connect_ro(path: Path) -> sqlite3.Connection:
@@ -26,6 +30,25 @@ def connect_ro(path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA query_only = 1")
     conn.row_factory = sqlite3.Row
     return conn
+
+
+def verify_payloads(conn: sqlite3.Connection) -> None:
+    """Check even bodies outside the transcript walk, one compressed frame at a time."""
+    for data, encoding, size, sha in conn.execute(
+            "SELECT data, encoding, size, sha256 FROM payloads WHERE encoding != 'identity'"):
+        try:
+            decode_payload(data, encoding, size, sha)
+        except PermanentStoreError as exc:
+            raise MigrationRefused("checks_failed", f"Cannot read payloads.db body {sha}: {exc}") from exc
+
+
+def payload_text(conn: sqlite3.Connection, sha: str) -> str:
+    row = conn.execute("SELECT data, encoding, size, sha256 FROM payloads WHERE sha256 = ?", (sha,)).fetchone()
+    if row is None:
+        raise MigrationRefused("checks_failed", f"Missing payloads.db body {sha}")
+    data = decode_payload(*row)
+    assert data is not None  # direct lookup, not an outer join
+    return data.decode("utf-8", "surrogatepass")
 
 
 class _Side:

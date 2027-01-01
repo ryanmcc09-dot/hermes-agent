@@ -386,13 +386,15 @@ def _topk(filters: Filters) -> Optional[int]:
 _CARRY_EDIT = """EXISTS (SELECT 1 FROM parts k WHERE k.message_id = e.id AND k.ordinal = 14 AND k.audience = 'display'
                      AND k.body IS NOT NULL AND k.body != '')"""
 _CONTENT = f"""COALESCE(
-    (SELECT CASE WHEN q.format = 'plain' THEN COALESCE(CAST(ql.data AS TEXT), q.body) ELSE '' END
+    (SELECT CASE WHEN q.format = 'plain' THEN
+        COALESCE(CAST(hermes_payload(ql.data, ql.encoding, ql.size, ql.sha256) AS TEXT), q.body) ELSE '' END
      FROM messages e INDEXED BY messages_edit_target CROSS JOIN parts q ON q.message_id = e.id AND q.ordinal = 4
      LEFT JOIN pl.payloads ql ON ql.sha256 = q.blob_sha256
      WHERE e.session_id = m.session_id AND e.kind = 'edit' AND e.to_seq = m.seq AND e.edit_op IN {REWRITE_OPS}
        AND ((d.flags & 8) = 0 OR e.seq < d.seq) AND NOT {_CARRY_EDIT}
      ORDER BY e.seq DESC LIMIT 1),
-    (SELECT CASE WHEN q.format = 'plain' THEN COALESCE(CAST(ql.data AS TEXT), q.body) END
+    (SELECT CASE WHEN q.format = 'plain' THEN
+        COALESCE(CAST(hermes_payload(ql.data, ql.encoding, ql.size, ql.sha256) AS TEXT), q.body) END
      FROM parts q LEFT JOIN pl.payloads ql ON ql.sha256 = q.blob_sha256 WHERE q.message_id = m.id AND q.ordinal = 4),
     '')"""
 _TOOL_NAME = f"""COALESCE(
@@ -407,7 +409,8 @@ _TOOL_NAME = f"""COALESCE(
 _MATCHES = """(r.content LIKE t.value ->> 0 ESCAPE '\\' OR r.tool_name LIKE t.value ->> 0 ESCAPE '\\'
      OR EXISTS (SELECT 1 FROM parts c LEFT JOIN pl.payloads cl ON cl.sha256 = c.blob_sha256
                 WHERE c.message_id = r.owner AND c.ordinal >= 99
-                  AND COALESCE(CAST(cl.data AS TEXT), c.body, '') LIKE t.value ->> 0 ESCAPE '\\'))"""
+                  AND COALESCE(CAST(hermes_payload(cl.data, cl.encoding, cl.size, cl.sha256) AS TEXT), c.body, '')
+                      LIKE t.value ->> 0 ESCAPE '\\'))"""
 
 _SUBSTRING = sql_registry.declare(
     "search.substring", "user read",

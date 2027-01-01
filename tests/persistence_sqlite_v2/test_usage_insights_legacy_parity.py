@@ -24,6 +24,7 @@ from persistence.conversation.messages import HeldMessage, NewMessage, PrunedRow
 from persistence.conversation.sessions import NewSession
 from persistence.conversation.usage import BillingRoute, TokenCounts, UsageDelta
 from persistence.sqlite_v2 import SQLiteV2Backend, sql_registry
+from persistence.sqlite_v2._payload_codec import register_payload_codec
 from persistence.sqlite_v2.migrate import _stage
 from persistence.sqlite_v2.migrate._check_sides import Api
 from persistence.sqlite_v2.migrate._layout import Layout
@@ -255,6 +256,7 @@ def test_tool_call_payloads_sort_entry_ids_only(native: Any, tmp_path: Path, nam
     with closing(sqlite3.connect(f"file:{home / 'state.db'}?mode=ro", uri=True)) as conn:
         conn.execute(f"ATTACH 'file:{home / 'projections.db'}?mode=ro' AS pj")
         conn.execute(f"ATTACH 'file:{home / 'payloads.db'}?mode=ro' AS pl")
+        register_payload_codec(conn)
         plan = [r[3] for r in conn.execute("EXPLAIN QUERY PLAN " + sql_registry.get(name).sql,
                                            {"cutoff": 0.0, "source": "cli"})]
     assert not any("GROUP BY" in line for line in plan), plan

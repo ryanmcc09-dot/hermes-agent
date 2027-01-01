@@ -220,14 +220,16 @@ ids AS MATERIALIZED (
     WHERE m.kind IN {_MSG} AND m.role = 'assistant'
       AND EXISTS (SELECT 1 FROM parts q WHERE q.message_id = m.id AND q.ordinal >= 100) ORDER BY m.id)
 SELECT m.session_id,
-       (SELECT '[' || group_concat(COALESCE(CAST(pl.data AS TEXT), p.body), ', ') || ']'
+       (SELECT '[' || group_concat(
+           COALESCE(CAST(hermes_payload(pl.data, pl.encoding, pl.size, pl.sha256) AS TEXT), p.body), ', ') || ']'
         FROM parts p LEFT JOIN pl.payloads pl ON pl.sha256 = p.blob_sha256
         WHERE p.message_id = m.id AND p.ordinal >= 100) AS tool_calls,
        m.created_at AS timestamp
 FROM ids CROSS JOIN messages m ON m.id = ids.id"""),
         # The tool-call payloads that name a skill tool: the substring test the engine applies to each entry's calls.
         "skill_calls": _declare(f"insight.skill_calls{tag}", f"""WITH {window}
-SELECT '[' || group_concat(COALESCE(CAST(pl.data AS TEXT), p.body), ', ') || ']' AS tool_calls,
+SELECT '[' || group_concat(
+           COALESCE(CAST(hermes_payload(pl.data, pl.encoding, pl.size, pl.sha256) AS TEXT), p.body), ', ') || ']' AS tool_calls,
        m.created_at AS timestamp {log}
 CROSS JOIN parts p ON p.message_id = m.id AND p.ordinal >= 100
 LEFT JOIN pl.payloads pl ON pl.sha256 = p.blob_sha256

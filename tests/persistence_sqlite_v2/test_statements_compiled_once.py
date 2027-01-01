@@ -33,6 +33,7 @@ from persistence.conversation.messages import NewMessage
 from persistence.conversation.usage import TokenCounts, UsageDelta
 from persistence.sqlite_v2 import sql_registry
 from persistence.sqlite_v2._holder import StoreHolder
+from persistence.sqlite_v2._payload_codec import register_payload_codec
 from persistence.sqlite_v2.conversation import _payloads, _session_listing, messages as messages_mod
 from persistence.sqlite_v2.conversation._session_graph import Graph
 from persistence.sqlite_v2.housekeeping import _portability, profile_identity, state_meta
@@ -89,6 +90,7 @@ class _Connections:
         self.conns = []
         for main, attached in LAYOUTS:
             conn = sqlite3.connect(str(directory / main), isolation_level=None)
+            register_payload_codec(conn)
             for schema, name in attached:
                 conn.execute(f"ATTACH DATABASE ? AS {schema}", (str(directory / name),))
             for sql in temp:

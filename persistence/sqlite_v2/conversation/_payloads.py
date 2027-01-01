@@ -9,9 +9,11 @@ import hashlib
 import json
 import time
 from dataclasses import replace
-from typing import Any, Iterable, Sequence
+from pathlib import Path
+from typing import Any, Callable, Iterable, Sequence
 
 from .. import sql_registry
+from .._payload_codec import encode_payload
 from ._parts import PREVIEW_CHARS, SPILL_BYTES, Part
 
 __all__ = ["fetch_bodies", "fill", "spill"]
@@ -25,12 +27,27 @@ __all__ = ["fetch_bodies", "fill", "spill"]
 #: included) at most once an hour instead of on every spill. Every payload writer uses this one statement.
 REFRESH_AFTER_S = 3600.0
 
-_PUT = sql_registry.declare(
-    "messages.payloads.put", "hot write",
+_UPSERT = (
     "INSERT INTO payloads(sha256, size, media_type, encoding, data, created_at) "
-    "VALUES (?, ?, ?, 'identity', ?, ?) ON CONFLICT(sha256) DO UPDATE SET created_at = excluded.created_at "
-    f"WHERE payloads.created_at < excluded.created_at - {REFRESH_AFTER_S!r}",
+    "VALUES (?, ?, ?, {encoding}, ?, ?) ON CONFLICT(sha256) DO UPDATE SET created_at = excluded.created_at "
+    f"WHERE payloads.created_at < excluded.created_at - {REFRESH_AFTER_S!r}"
 )
+# Other writers (admissions, handoffs, receipts) use the five-parameter identity form.
+_PUT = sql_registry.declare("messages.payloads.put", "hot write", _UPSERT.format(encoding="'identity'"))
+_PUT_BODY = sql_registry.declare("messages.payloads.put_body", "hot write", _UPSERT.format(encoding="?"))
+
+
+_compression_check: Callable[[Path], bool] | None = None
+
+
+def set_compression_check(check: Callable[[Path], bool]) -> None:
+    """The application resolves the opt-in against the target profile, never the calling profile."""
+    global _compression_check
+    _compression_check = check
+
+
+def compression_enabled(directory: Path) -> bool:
+    return _compression_check is not None and _compression_check(directory)
 
 
 def _media_type(part: Part) -> str:
@@ -56,16 +73,20 @@ def spill(holder: Any, parts_per_row: Sequence[list[Part]], *, patience_s: float
             kept.append(part)
         out.append(kept)
     if rows:
+        # Hash and deduplicate first. Do CPU work before acquiring the payloads writer.
+        compress = compression_enabled(holder.directory)
         now = time.time()
-        holder.write(lambda conn: conn.executemany(
-            _PUT, [(sha, size, media, data, now) for sha, (size, media, data) in rows.items()]),
-            file="payloads", patience_s=patience_s)
+        values = [(sha, size, media, *(encode_payload(data) if compress else ("identity", data)), now)
+                  for sha, (size, media, data) in rows.items()]
+        holder.write(lambda conn: conn.executemany(_PUT_BODY, values),
+                     file="payloads", patience_s=patience_s)
     return out
 
 
 _BODIES = sql_registry.declare(
     "messages.payloads.bodies", "user read",
-    "SELECT p.sha256, CAST(p.data AS TEXT) FROM json_each(?1) j CROSS JOIN pl.payloads p ON p.sha256 = j.value",
+    "SELECT p.sha256, CAST(hermes_payload(p.data, p.encoding, p.size, p.sha256) AS TEXT) "
+    "FROM json_each(?1) j CROSS JOIN pl.payloads p ON p.sha256 = j.value",
     reason="the named spilled bodies only (a JSON array of at most one per part read), each a payloads PK seek",
     expect="VIRTUAL TABLE INDEX",
 )

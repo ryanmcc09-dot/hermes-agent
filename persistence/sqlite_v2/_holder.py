@@ -49,6 +49,7 @@ from persistence.core import io_guard
 from storage_errors import classify_persistence_error, is_sqlite_lock_error
 
 from . import _ddl
+from ._payload_codec import register_payload_codec
 from ._usage_buffer import BatchToken, UsageBuffer
 
 __all__ = [
@@ -694,6 +695,7 @@ class StoreHolder:
     # ---------------- open
 
     def _hooked(self, conn: _Conn) -> _Conn:
+        register_payload_codec(conn)
         for fn in tuple(_connection_hooks):
             fn(conn)
         return conn

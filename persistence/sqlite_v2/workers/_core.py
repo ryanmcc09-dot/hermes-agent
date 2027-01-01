@@ -144,7 +144,9 @@ _PUT_RECEIPT = sql_registry.declare(
        VALUES (?1, ?2, ?3, ?4, ?5)""",
 )
 _RESULT = sql_registry.declare(
-    "workers.core.result", "hot read", "SELECT CAST(p.data AS TEXT) FROM pl.payloads p WHERE p.sha256 = ?1")
+    "workers.core.result", "hot read",
+    "SELECT CAST(hermes_payload(p.data, p.encoding, p.size, p.sha256) AS TEXT) "
+    "FROM pl.payloads p WHERE p.sha256 = ?1")
 _SPILLED = sql_registry.declare(
     "workers.core.spilled", "hot read",
     """SELECT rr.run_id, rr.sequence, rr.result_sha256 FROM run_receipts rr

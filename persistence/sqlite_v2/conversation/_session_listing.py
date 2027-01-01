@@ -336,7 +336,8 @@ def _preview_statement() -> str:
         return "'" + text.replace("'", "''") + "'"
 
     window = 400
-    body = "COALESCE(CASE WHEN p.blob_sha256 IS NOT NULL THEN CAST(py.data AS TEXT) END, p.body)"
+    body = ("COALESCE(CASE WHEN p.blob_sha256 IS NOT NULL THEN "
+            "CAST(hermes_payload(py.data, py.encoding, py.size, py.sha256) AS TEXT) END, p.body)")
     flat = f"replace(replace({body}, char(10), ' '), char(13), ' ')"
     # The inline body (a spilled body's inline preview holds its head) tells a scaffold; only a scaffold reads the whole.
     scaffold = (f"(p.body LIKE {literal(turns._SKILL_INVOCATION_PREFIX + '%')}"

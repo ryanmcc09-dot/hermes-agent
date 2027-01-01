@@ -20,6 +20,7 @@ from persistence.core import io_guard
 from .. import _registry, sql_registry
 from .._backend import translated
 from .._holder import JOURNAL_SIZE_LIMIT, StoreHolder, _uri, create_owner_only
+from .._payload_codec import register_payload_codec
 
 __all__ = [
     "COPY_ORDER", "COUNT_MESSAGES", "COUNT_SESSIONS", "PAYLOADS_DB", "PROJECTIONS_DB", "STATE_DB", "AdminTarget",
@@ -63,6 +64,7 @@ def read_only(path: Path, *, timeout: float = 1.0) -> Iterator[sqlite3.Connectio
     """One ``mode=ro`` connection on ``path``, closed on exit; it never creates or migrates the file."""
     io_guard.check_storage_io("read")
     with closing(sqlite3.connect(_uri(Path(path)), uri=True, timeout=timeout, isolation_level=None)) as conn:
+        register_payload_codec(conn)
         yield conn
 
 
@@ -74,6 +76,7 @@ def writer(path: Path, *, timeout: float = 1.0) -> Iterator[sqlite3.Connection]:
     create_owner_only(path)
     with closing(sqlite3.connect(str(path), timeout=timeout, isolation_level=None)) as conn:
         conn.execute(f"PRAGMA journal_size_limit = {JOURNAL_SIZE_LIMIT}").fetchone()
+        register_payload_codec(conn)
         yield conn
 
 

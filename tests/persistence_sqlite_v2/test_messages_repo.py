@@ -255,6 +255,26 @@ def test_repair_and_adopt(store: Any):
     assert len(store.messages.read_transcript(sid)) == 1
 
 
+def test_lossless_spill_is_opt_in_and_deduplicates_on_original_bytes(store, monkeypatch):
+    pytest.importorskip("compression.zstd")
+    from persistence.sqlite_v2.conversation import _payloads
+
+    monkeypatch.setattr(_payloads, "_compression_check", persistence_assembly._use_zstd)
+    cfg = store.holder().directory / "config.yaml"
+    sid = seed_session(store, "mixed")
+    plain = "uncompressed " * 8000
+    compressed = "compress me 🙂 " * 8000
+    store.messages.append(sid, NewMessage("user", plain))
+    cfg.write_text("persistence:\n  provider: sqlite-v2\n  payload_compression: zstd\n", encoding="utf-8")
+    for body in (plain, compressed):
+        store.messages.append(sid, NewMessage("tool", body, tool_call_id="c", tool_name="terminal"))
+    rows = raw(store, "SELECT encoding, size, length(data) FROM pl.payloads ORDER BY encoding")
+    assert [r[0] for r in rows] == ["identity", "zstd"]
+    assert rows[1][1] == len(compressed.encode()) and rows[1][2] < rows[1][1] // 2
+    cfg.write_text("persistence:\n  provider: sqlite-v2\n", encoding="utf-8")
+    assert [r.content for r in store.messages.read_transcript(sid)] == [plain, plain, compressed]
+
+
 def test_spilled_bodies_read_back_whole(store: Any):
     sid = seed_session(store, "big")
     body = "x" * (70 * 1024) + "end"

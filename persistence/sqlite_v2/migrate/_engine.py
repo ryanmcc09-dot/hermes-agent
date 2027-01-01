@@ -554,9 +554,14 @@ def rollback_reverse(home: Path | str, *, confirm: Callable[[str], bool] = lambd
             point("RV:entry")
             progress({"phase": "RV", "label": "Rebuilding the legacy store"})
             names = [step.name for step in reverse_steps]
-            reverse_build(layout.home, target, now=float(record["at"]), chunk=chunk, progress=lambda r: progress(
-                {"phase": "RV", "label": "Rebuilding the legacy store", "step": r.get("step"), "total": len(names),
-                 "index": names.index(r["step"]) + 1 if r.get("step") in names else 0}))
+            try:
+                reverse_build(layout.home, target, now=float(record["at"]), chunk=chunk, progress=lambda r: progress(
+                    {"phase": "RV", "label": "Rebuilding the legacy store", "step": r.get("step"), "total": len(names),
+                     "index": names.index(r["step"]) + 1 if r.get("step") in names else 0}))
+            except MigrationRefused:
+                shutil.rmtree(layout.rollback_work)
+                layout.rollback_json.unlink()
+                raise
             point("RV:built")
             progress({"phase": "RV", "label": "Checking the rebuilt store"})
             result = run_reverse_checks(layout.home, target, scratch=layout.rollback)

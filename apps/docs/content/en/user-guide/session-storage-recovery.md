@@ -87,6 +87,28 @@ mid-run) it pauses between chunks so that process's writes get through, which ma
 the selected sessions (skipping any with a turn still running). It refuses as above only when
 no gateway is running and some other process holds the database.
 
+## Optional lossless storage for large sqlite-v2 messages
+
+Only for a profile **already using sqlite-v2**. Leave compression off unless every reader, including backup restore
+and reverse migration, runs a compatible Hermes build on Python 3.14 with `compression.zstd`. Make a verified backup
+before opting in. Older builds can mistake compressed bytes for plain text. Do not switch providers by editing this setting.
+
+```yaml
+persistence:
+  provider: sqlite-v2
+  payload_compression: zstd
+```
+
+Restart the profile's writers. Hermes tries compression on new message parts larger than 64 KiB and at most 16 MiB.
+It keeps the original bytes unless compression saves at least one eighth. Inline previews, logical size and content
+hashes still refer to the original text. This does not shorten model context, summarize history, or rewrite existing
+payloads. The database can contain both encodings; the first stored copy of identical content wins.
+
+Remove `payload_compression` to stop compressing new writes. **This does not unpack existing data.** Keep the compatible
+reader for those bodies. A runtime without the codec writes uncompressed bodies and cannot read compressed ones.
+Use a compatible build to reverse-migrate before moving to an older reader. Actual disk savings depend on how much
+of the store consists of large, compressible messages rather than indexes, previews or other data.
+
 ## Files you may find beside `state.db`
 
 | File or directory | What it is | What to do |

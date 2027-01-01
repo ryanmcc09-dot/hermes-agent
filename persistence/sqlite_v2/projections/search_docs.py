@@ -110,13 +110,13 @@ FROM n
 CROSS JOIN messages m ON m.id = n.owner
 UNION ALL
 SELECT 'p', n.doc, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-       {_PART}, CAST(pl.data AS TEXT)
+       {_PART}, CAST(hermes_payload(pl.data, pl.encoding, pl.size, pl.sha256) AS TEXT)
 FROM n
 CROSS JOIN parts p ON p.message_id = n.owner AND {_DOC_PARTS}
 LEFT JOIN pl.payloads pl ON pl.sha256 = p.blob_sha256
 UNION ALL
 SELECT 'e', n.doc, e.seq, e.edit_op, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-       {_PART}, CAST(pl.data AS TEXT)
+       {_PART}, CAST(hermes_payload(pl.data, pl.encoding, pl.size, pl.sha256) AS TEXT)
 FROM n
 CROSS JOIN messages m ON m.id = n.owner
 CROSS JOIN messages e INDEXED BY messages_edit_target

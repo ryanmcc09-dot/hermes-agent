@@ -108,6 +108,19 @@ def test_the_reverse_refuses_a_prefix_naming_a_missing_body_before_writing_anyth
     assert not Layout(home).rollback.exists() and kw.provider(home) == "sqlite-v2"
 
 
+def test_corrupt_compressed_body_leaves_the_provider_and_restore_option_intact(migrated, tmp_path):
+    home = kw.copy_home(migrated, tmp_path / "case" / "home")
+    with closing(sqlite3.connect(home / "payloads.db", isolation_level=None)) as conn:
+        assert conn.execute("UPDATE payloads SET encoding = 'zstd', data = x'00'").rowcount > 0
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    before = _store(home)
+    with pytest.raises(MigrationRefused, match="payloads.db") as refused:
+        _reverse(home)
+    assert refused.value.reason == "checks_failed"
+    assert _store(home) == before and kw.provider(home) == "sqlite-v2"
+    assert not Layout(home).rollback_json.exists() and not Layout(home).rollback_work.exists()
+
+
 def test_the_cli_reverse_refusal_exits_1_with_the_text_and_changes_no_file(migrated, tmp_path):
     home = kw.copy_home(migrated, tmp_path / "case" / "home")
     prefix, _body, sessions = _plant(home, "prefix_prompts", "system_prompt_sha256", "delete")

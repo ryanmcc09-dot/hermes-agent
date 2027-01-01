@@ -53,7 +53,7 @@ from typing import Any, Callable, Optional
 from persistence.conversation.sessions import SESSION_ROW_COLUMNS
 
 from . import _ledgers as lg
-from ._check_sides import Api, V2Side, with_seen
+from ._check_sides import Api, V2Side, payload_text, verify_payloads, with_seen
 from ._fwd_ledgers import RESULT_CHUNK
 from ._fwd_plan import FORK_AFTER
 from ._fwd_rows import remapped_result
@@ -589,10 +589,8 @@ def _results_chunk(ctx: Ctx, lo: int, hi: int) -> dict[str, int]:
     with _v2(ctx).conn("payloads.db") as payloads:
         for admission_id, text, sha in _results(ctx)[lo - 1:hi]:
             if text is None:
-                row = payloads.execute("SELECT data FROM payloads WHERE sha256 = ?", (sha,)).fetchone()
-                if row is None:
-                    continue
-                text = bytes(row[0]).decode("utf-8", "surrogatepass")
+                assert sha is not None
+                text = payload_text(payloads, sha)
             ctx.conn.execute("INSERT INTO state_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET"
                              " value = excluded.value", (lg.RESULT_PREFIX + admission_id, text))
             n += 1
@@ -612,12 +610,6 @@ def _delegations(ctx: Ctx) -> dict[str, int]:
           r["task_text"], r["owner_run_id"], r["delivery_claim"], r["delivery_claimed_at"], r["origin_session_id"])
          for r in rows])
     return {"delegations": len(rows)}
-
-
-def _payload_text(ctx: Ctx, sha: str) -> Optional[str]:
-    with _v2(ctx).conn("payloads.db") as payloads:
-        row = payloads.execute("SELECT data FROM payloads WHERE sha256 = ?", (sha,)).fetchone()
-    return None if row is None else bytes(row[0]).decode("utf-8", "surrogatepass")
 
 
 def _legacy_ids(ctx: Ctx, ids: list[int]) -> dict[int, int]:
@@ -641,12 +633,12 @@ def _runs(ctx: Ctx) -> dict[str, int]:
                          " status, adoption_digest, last_sequence) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                          [tuple(r) for r in runs])
     receipts = 0
-    with v2.conn() as source:  # one receipt at a time: a history of large results never sits in memory whole
+    with v2.conn() as source, v2.conn("payloads.db") as payloads:  # stream one receipt at a time
         for run_id, sequence, digest, text, sha in source.execute(
                 "SELECT run_id, sequence, payload_digest, result_text, result_sha256 FROM run_receipts"
                 " ORDER BY run_id, sequence"):
-            if text is None and (text := _payload_text(ctx, sha)) is None:
-                raise RuntimeError(f"run receipt {run_id}#{sequence} names a payload payloads.db lacks")
+            if text is None:
+                text = payload_text(payloads, sha)
             text = remapped_result(text, lambda ids: _legacy_ids(ctx, ids))
             ctx.conn.execute("INSERT INTO worker_receipts (execution_id, sequence, payload_digest, result_json)"
                              " VALUES (?, ?, ?, ?)", (run_id, sequence, digest, text))
@@ -820,10 +812,12 @@ def reverse_build(v2_dir: Path, target: Path, *, now: float, chunk: int = 20_000
     """Write the legacy file ``target`` from the sqlite-v2 files in ``v2_dir``; resumable. Returns the step
     counts."""
     v2_dir, target = Path(v2_dir), Path(target)
+    v2 = V2Side(v2_dir)
+    with v2.conn("payloads.db") as payloads:
+        verify_payloads(payloads)
     work = target.parent / "work.db"
     if not _created(work):
         _create(target, work)
-    v2 = V2Side(v2_dir)
     with ExitStack() as stack, closing(_connect(target, work)) as conn:
         api = Api(target, v2.state_db, stack)
         records = run(Ctx(conn, now, chunk, extra={"v2": v2, "api": api}), list(STEPS), progress)

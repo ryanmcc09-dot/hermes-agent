@@ -54,6 +54,7 @@ import persistence.sqlite_v2 as v2
 from persistence import ProfileScope, RowVisibility
 from persistence.sqlite_v2 import sql_registry
 from persistence.sqlite_v2._holder import StoreFileReplacedError, StoreHolder
+from persistence.sqlite_v2._payload_codec import register_payload_codec
 from tests.contracts import _sqlite_v2_backend, _sqlite_v2_seams as seams
 from tests.contracts._scopes import profile_scope
 from tests.persistence_sqlite_v2.conftest import (
@@ -411,6 +412,7 @@ class Planner:
         if conn is None:
             main, attached = LAYOUTS[layout]
             conn = sqlite3.connect(_uri(self.directory / main), uri=True, isolation_level=None)
+            register_payload_codec(conn)
             for schema, name in attached:
                 conn.execute(f"ATTACH DATABASE ? AS {schema}", (_uri(self.directory / name),))
             for sql in self.temp_ddl:

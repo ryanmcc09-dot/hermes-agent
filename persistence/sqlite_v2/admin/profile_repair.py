@@ -23,6 +23,7 @@ A read-only handle never creates a file: without a ``state.db`` every read answe
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from typing import Any, Iterable, Literal, Mapping, Optional
@@ -32,6 +33,8 @@ from persistence.conversation.sessions import MAX_TITLE_LENGTH
 from persistence.core.keys import session_key_profile
 
 from .. import _ddl, sql_registry
+from .._payload_codec import decode_payload, encode_payload
+from ..conversation._payloads import compression_enabled
 from ..ddl.state import receipt_typed_text
 from ..housekeeping import delete_engine
 from ..housekeeping.projections_maint import bump_session_projection_revision
@@ -287,6 +290,33 @@ _IMPORT = {table: _Insert(table, ignore=table in _CONTENT_ADDRESSED)
                          "prefix_tools", "prefixes", "messages", "parts", "reactions", "reaction_takes", "usage",
                          "automations")}
 _IMPORT_PAYLOAD = _Insert("payloads", ignore=True)
+_STORED_BODY = _d("move.stored_body", "SELECT data, encoding, size, sha256 FROM payloads WHERE sha256 = ?1")
+
+
+def _import_bodies(holder: Any, parts: list[dict[str, Any]], incoming: Iterable[Mapping[str, Any]]) -> None:
+    """Validate before naming any body, including an already-stored copy that would win INSERT OR IGNORE."""
+    expected = {row["blob_sha256"] for row in parts if row.get("blob_sha256") is not None}
+    rows = [dict(row) for row in incoming]
+    if expected != {row["sha256"] for row in rows}:
+        raise PermanentStoreError("Moved session payloads do not match its parts")
+    if not rows:
+        return
+    compress = compression_enabled(holder.directory)
+    for row in rows:
+        data = decode_payload(row["data"], row["encoding"], row["size"], row["sha256"])
+        if data is None or len(data) != row["size"] or hashlib.sha256(data).hexdigest() != row["sha256"]:
+            raise PermanentStoreError("Moved session payload size or digest mismatch")
+        row["encoding"], row["data"] = encode_payload(data) if compress else ("identity", data)
+
+    def insert(conn: Any) -> None:
+        _IMPORT_PAYLOAD.many(conn, rows)
+        for sha in expected:
+            stored = conn.execute(_STORED_BODY, (sha,)).fetchone()
+            data = decode_payload(*stored) if stored else None
+            if data is None or len(data) != stored[2] or hashlib.sha256(data).hexdigest() != sha:
+                raise PermanentStoreError("Unreadable payload in target profile")
+
+    holder.write(insert, file="payloads")
 
 
 def _prefix_body_fault(tables: Mapping[str, Any]) -> Optional[str]:
@@ -593,9 +623,7 @@ class V2ProfileRepairAdmin(AdminTarget):
             with holder.read() as conn:
                 if conn.execute(_PRESENT, (session_id,)).fetchone():
                     return "present"
-            bodies: list[dict[str, Any]] = list(payload.get("payloads") or ())
-            if bodies:
-                holder.write(lambda conn: _IMPORT_PAYLOAD.many(conn, bodies), file="payloads")
+            _import_bodies(holder, tables["parts"], payload.get("payloads") or ())
 
             def apply(conn: Any) -> Literal["present", "imported"]:
                 if conn.execute(_PRESENT, (session_id,)).fetchone():

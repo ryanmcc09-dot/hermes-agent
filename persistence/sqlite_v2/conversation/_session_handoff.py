@@ -78,7 +78,8 @@ DISPLAY_METADATA_SLOT = SLOT_OF_CELL["display_metadata"][0]
 
 #: A part ``p``'s full text: its body, or the payloads.db blob a spilled part names.
 PART_TEXT = """CASE WHEN p.blob_sha256 IS NULL THEN p.body ELSE (
-    SELECT CAST(pl.data AS TEXT) FROM pl.payloads pl WHERE pl.sha256 = p.blob_sha256 AND pl.encoding = 'identity') END"""
+    SELECT CAST(hermes_payload(pl.data, pl.encoding, pl.size, pl.sha256) AS TEXT)
+    FROM pl.payloads pl WHERE pl.sha256 = p.blob_sha256) END"""
 
 
 def part_cell(ordinal: int, expr: str) -> str:

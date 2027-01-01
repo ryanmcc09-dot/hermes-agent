@@ -224,9 +224,9 @@ def store_owner_name(profile_dir: Path) -> Optional[str]:
     return None
 
 
-def _provider_for_home(home: Path) -> str:
-    """The configured ``persistence.provider`` for ``home``: the process config for the current home, the target's own
-    ``config.yaml`` for another one. An absent section or file means ``sqlite``."""
+def _persistence_section(home: Path) -> Any:
+    """The configured ``persistence`` section for ``home``: the process config for the current home, the target's own
+    ``config.yaml`` for another one. An absent section or file means no explicit settings."""
     from hermes_constants import get_hermes_home, hermes_home_key
 
     section: Any = None
@@ -236,6 +236,17 @@ def _provider_for_home(home: Path) -> str:
         section = load_config_readonly().get("persistence")
     else:
         section = _foreign_persistence_section(home)
+    return section
+
+
+def _use_zstd(home: Path) -> bool:
+    section = _persistence_section(home)
+    return (isinstance(section, dict) and section.get("provider") == "sqlite-v2"
+            and section.get("payload_compression") == "zstd")
+
+
+def _provider_for_home(home: Path) -> str:
+    section = _persistence_section(home)
     provider = "sqlite"
     if isinstance(section, dict) and section.get("provider"):
         provider = str(section["provider"])
@@ -327,6 +338,9 @@ def _wire_sqlite_v2_hooks(v2_runtime: Any, v2_portability: Any) -> None:
 
         return bool(is_active_project_id(profile_dir, project_id))
 
+    from persistence.sqlite_v2.conversation import _payloads
+
+    _payloads.set_compression_check(_use_zstd)
     v2_runtime.set_ownership_check(_check_unowned)
     v2_portability.set_project_check(_check_active_project)
 

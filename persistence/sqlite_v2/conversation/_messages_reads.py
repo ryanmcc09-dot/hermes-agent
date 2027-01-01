@@ -143,8 +143,9 @@ WHERE m.session_id = ?1 AND p.body = ?2 LIMIT 1""",
 
 # Newest first: the user entries of the session whose display metadata (inline, or the spilled body) names the owner,
 # as written or as an edit entry over them rewrote it; the caller checks each candidate's current metadata.
-_OWNER_META = "json_extract(CASE WHEN p.blob_sha256 IS NOT NULL THEN CAST(pl.data AS TEXT) ELSE p.body END, " \
-              "'$.gateway_input_owner') = :owner"
+_PART_TEXT = """CASE WHEN p.blob_sha256 IS NOT NULL
+    THEN CAST(hermes_payload(pl.data, pl.encoding, pl.size, pl.sha256) AS TEXT) ELSE p.body END"""
+_OWNER_META = f"json_extract({_PART_TEXT}, '$.gateway_input_owner') = :owner"
 _OWNER_ROWS = sql_registry.declare(
     "messages.gateway_owner", "hot read",
     f"""WITH r(v) AS MATERIALIZED (SELECT :sid)
@@ -208,7 +209,7 @@ _PR_URLS = sql_registry.declare(
 CROSS JOIN parts p ON p.message_id = m.id AND p.ordinal = 4
 LEFT JOIN pl.payloads pl ON pl.sha256 = p.blob_sha256
 WHERE m.role = 'tool' AND m.kind IN {_MSG}
-  AND (CASE WHEN p.blob_sha256 IS NOT NULL THEN CAST(pl.data AS TEXT) ELSE p.body END) LIKE '%/pull/%'""",
+  AND ({_PART_TEXT}) LIKE '%/pull/%'""",
     reason="the named sessions' entries only (their (session_id, seq) ranges), each one parts PK seek, as legacy's "
            "per-session scan",
     expect="VIRTUAL TABLE INDEX",
@@ -216,8 +217,7 @@ WHERE m.role = 'tool' AND m.kind IN {_MSG}
 
 _CALLS_BEFORE = sql_registry.declare(
     "messages.tool_calls_before", "user read",
-    f"""SELECT m.id, '[' || group_concat(CASE WHEN p.blob_sha256 IS NOT NULL THEN CAST(pl.data AS TEXT) ELSE p.body END,
-                                ', ') || ']',
+    f"""SELECT m.id, '[' || group_concat({_PART_TEXT}, ', ') || ']',
        (SELECT u.body FROM parts u WHERE u.message_id = m.id AND u.ordinal = 12)
 FROM json_each(?1) s CROSS JOIN messages m ON m.session_id = s.value
 CROSS JOIN parts p ON p.message_id = m.id AND p.ordinal >= 100
@@ -530,7 +530,7 @@ _TOOL_CALLS_SINCE = sql_registry.declare(
     "messages.sweep.tool_calls", "analytics",
     f"""WITH {_ACTIVE_SINCE}
 SELECT m.id, m.session_id,
-       '[' || group_concat(CASE WHEN p.blob_sha256 IS NOT NULL THEN CAST(pl.data AS TEXT) ELSE p.body END, ', ') || ']'
+       '[' || group_concat({_PART_TEXT}, ', ') || ']'
 FROM cand c CROSS JOIN messages m INDEXED BY sqlite_autoindex_messages_1 ON m.session_id = c.sid
 CROSS JOIN parts p ON p.message_id = m.id AND p.ordinal >= 100
 LEFT JOIN pl.payloads pl ON pl.sha256 = p.blob_sha256
@@ -543,7 +543,7 @@ _RESULTS_SINCE = sql_registry.declare(
     "messages.sweep.tool_results", "analytics",
     f"""WITH {_ACTIVE_SINCE}
 SELECT m.id, m.session_id, p.call_id, p.tool_name,
-       CASE WHEN p.blob_sha256 IS NOT NULL THEN CAST(pl.data AS TEXT) ELSE p.body END
+       {_PART_TEXT}
 FROM cand c CROSS JOIN messages m INDEXED BY sqlite_autoindex_messages_1 ON m.session_id = c.sid
 CROSS JOIN parts p ON p.message_id = m.id AND p.ordinal = 4
 LEFT JOIN pl.payloads pl ON pl.sha256 = p.blob_sha256
@@ -555,7 +555,7 @@ ORDER BY m.id LIMIT :batch + 0""",
 
 _SPILL_REFS = sql_registry.declare(
     "messages.sweep.spillover", "maintenance",
-    """SELECT m.id, p.ordinal, CASE WHEN p.blob_sha256 IS NOT NULL THEN CAST(pl.data AS TEXT) ELSE p.body END
+    f"""SELECT m.id, p.ordinal, {_PART_TEXT}
 FROM messages m CROSS JOIN parts p ON p.message_id = m.id AND p.ordinal IN (4, 5)
 LEFT JOIN pl.payloads pl ON pl.sha256 = p.blob_sha256
 WHERE m.id > :after AND m.id <= :upto AND m.kind != 'prefix'

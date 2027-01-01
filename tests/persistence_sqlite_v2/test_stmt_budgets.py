@@ -37,6 +37,7 @@ from persistence.conversation.sessions import NewSession, SessionLineageKind, Se
 from persistence.conversation.usage import TokenCounts, UsageDelta
 from persistence.sqlite_v2 import _holder, _lineage
 from persistence.sqlite_v2._holder import StoreHolder
+from persistence.sqlite_v2._payload_codec import register_payload_codec
 from tests.persistence_sqlite_v2.statement_counting import (
     TrackedConnection, TrackedCursor, add_statement_observer, is_counted,
 )
@@ -173,6 +174,7 @@ def _canonical_connections() -> list[sqlite3.Connection]:
         for main, attached in LAYOUTS:
             conn = sqlite3.connect(str(directory / main), isolation_level=None, cached_statements=0,
                                    check_same_thread=False)
+            register_payload_codec(conn)
             for schema, name in attached:
                 conn.execute(f"ATTACH DATABASE ? AS {schema}", (str(directory / name),))
             _canonical.append(conn)
